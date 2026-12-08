@@ -1,10 +1,11 @@
-import { DEFAULT_CONFIG, extractDoi, fetchMetadata, buildRunsForEntry, buildTxt, buildDocx, buildRis } from "./format.js?v=7";
-import * as abbrevDict from "./abbrev.js?v=7";
+import { DEFAULT_CONFIG, extractDoi, fetchMetadata, buildRunsForEntry, buildTxt, buildDocx, buildRis } from "./format.js?v=8";
+import * as abbrevDict from "./abbrev.js?v=8";
+import { convertForMendeley } from "./mendeley.js?v=8";
 
 const FONT_FIELDS = ["Author", "Title", "Journal", "Vol", "Page", "Year"];
 const DELIM_KEYS = ["author_author", "author_title", "title_journal", "journal_vol", "vol_page", "page_year"];
 const DELIM_OPTIONS = [",", ";", ":", ".", " "];
-export const VERSION = "7";
+export const VERSION = "8";
 const DRAFT_KEY = "reference-assistant-draft";
 const canUseFS = "showOpenFilePicker" in window;
 
@@ -569,6 +570,26 @@ function init() {
 
   $("btn-export-txt").onclick = () => download(new Blob([buildTxt(state.entries, state.config)], { type: "text/plain" }), `${state.listName}.txt`);
   $("btn-export-ris").onclick = () => download(new Blob([buildRis(state.entries)], { type: "application/x-research-info-systems" }), `${state.listName}.ris`);
+  $("btn-mendeley-docx").onclick = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const { blob, count, problems } = await convertForMendeley(file, state.entries);
+        download(blob, file.name.replace(/\.docx$/i, "") + "_mendeley.docx");
+        let msg = `${count} か所の引用を変換し、ダウンロードしました。`;
+        if (problems.length) msg += "\n\n変換できなかった引用:\n" + problems.slice(0, 20).join("\n");
+        msg += "\n\nWord で開き、末尾の文字だけの参考文献リストを消して、Mendeley Cite で参考文献リストを入れてください。";
+        alert(msg);
+      } catch (e) {
+        alert(`変換できませんでした: ${e.message}`);
+      }
+    };
+    input.click();
+  };
   $("btn-export-docx").onclick = async () => {
     if (!window.docx) return toast("DOCX ライブラリを読み込めていません。通信を確認して再読み込みしてください");
     download(await buildDocx(state.entries, state.config), `${state.listName}.docx`);

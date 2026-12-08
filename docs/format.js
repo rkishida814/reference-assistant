@@ -244,7 +244,7 @@ export async function buildDocx(entries, config) {
 }
 
 // RIS はタグを持てないので <i> などを外し、改行を空白にする
-function plain(text) {
+export function plain(text) {
   return decodeEntities(String(text || "").replace(/<[^>]+>/g, "")).split(/\s+/).filter(Boolean).join(" ");
 }
 

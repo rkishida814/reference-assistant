@@ -10,6 +10,7 @@ from core.reference_model import ReferenceModel
 from core.metadata_fetcher import fetch_metadata
 from core.autosave import AutoSaver
 from core.exporter import export_to_txt, export_to_docx, export_to_ris
+from core.mendeley_converter import convert as convert_for_mendeley
 from PyQt6.QtGui import QDrag
 
 class ReferenceTableView(QTableView):
@@ -310,6 +311,11 @@ class EditorScreen(QMainWindow):
         bottom_layout.addWidget(self.btn_export_txt)
         bottom_layout.addWidget(self.btn_export_docx)
         bottom_layout.addWidget(self.btn_export_ris)
+
+        self.btn_mendeley_docx = QPushButton("Convert manuscript for Mendeley Cite…")
+        self.btn_mendeley_docx.setToolTip("原稿 (.docx) 本文の [n] を、このリストの n 番目の文献を指す Mendeley Cite の引用に置き換えた別ファイルを作ります")
+        self.btn_mendeley_docx.clicked.connect(self.convert_manuscript_for_mendeley)
+        bottom_layout.addWidget(self.btn_mendeley_docx)
         
         main_layout.addLayout(bottom_layout)
 
@@ -695,6 +701,29 @@ class EditorScreen(QMainWindow):
                 QMessageBox.information(self, "Success", f"Exported to:\n{file_path}")
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to export DOCX:\n{e}")
+
+    def convert_manuscript_for_mendeley(self):
+        options = QFileDialog.Option.DontUseNativeDialog
+        src, _ = QFileDialog.getOpenFileName(self, "原稿を選ぶ", os.path.expanduser("~/Documents"), "Word Documents (*.docx)", options=options)
+        if not src:
+            return
+        base, _ext = os.path.splitext(src)
+        dst, _ = QFileDialog.getSaveFileName(self, "変換した原稿の保存先", f"{base}_mendeley.docx", "Word Documents (*.docx)", options=options)
+        if not dst:
+            return
+        if os.path.abspath(dst) == os.path.abspath(src):
+            QMessageBox.warning(self, "Error", "元の原稿と同じファイルには保存できません。別の名前にしてください。")
+            return
+        try:
+            count, problems = convert_for_mendeley(src, dst, self.model.get_entries())
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"変換できませんでした:\n{e}")
+            return
+        msg = f"{count} か所の引用を変換しました。\n保存先:\n{dst}"
+        if problems:
+            msg += "\n\n変換できなかった引用:\n" + "\n".join(problems[:20])
+        msg += "\n\nWord で開き、末尾の文字だけの参考文献リストを消して、Mendeley Cite で参考文献リストを入れてください。"
+        QMessageBox.information(self, "Mendeley Cite 用に変換", msg)
 
     def export_ris(self):
         default_name = f"{self.list_name}.ris"
