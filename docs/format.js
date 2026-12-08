@@ -242,3 +242,35 @@ export async function buildDocx(entries, config) {
   });
   return Packer.toBlob(doc);
 }
+
+// RIS はタグを持てないので <i> などを外し、改行を空白にする
+function plain(text) {
+  return decodeEntities(String(text || "").replace(/<[^>]+>/g, "")).split(/\s+/).filter(Boolean).join(" ");
+}
+
+// Mendeley などに読み込める RIS 文字列（行末は RIS 仕様どおり CRLF）
+export function buildRis(entries) {
+  const lines = [];
+  const tag = (name, value) => {
+    const v = plain(value);
+    if (v) lines.push(`${name}  - ${v}`);
+  };
+  for (const e of entries) {
+    lines.push("TY  - JOUR");
+    for (const a of e.authors || []) {
+      const first = plain(a.first), last = plain(a.last);
+      tag("AU", first && last ? `${last}, ${first}` : last || first);
+    }
+    tag("TI", e.title);
+    tag("T2", e.journal);
+    tag("J2", e.short_journal);
+    tag("VL", e.vol);
+    tag("SP", e.page1);
+    tag("EP", e.page2);
+    tag("PY", e.year);
+    tag("DO", e.doi);
+    tag("UR", e.doi ? e.doi_url : "");
+    lines.push("ER  - ", "");
+  }
+  return lines.join("\r\n");
+}

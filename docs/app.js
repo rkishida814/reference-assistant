@@ -1,10 +1,10 @@
-import { DEFAULT_CONFIG, extractDoi, fetchMetadata, buildRunsForEntry, buildTxt, buildDocx } from "./format.js?v=6";
-import * as abbrevDict from "./abbrev.js?v=6";
+import { DEFAULT_CONFIG, extractDoi, fetchMetadata, buildRunsForEntry, buildTxt, buildDocx, buildRis } from "./format.js?v=7";
+import * as abbrevDict from "./abbrev.js?v=7";
 
 const FONT_FIELDS = ["Author", "Title", "Journal", "Vol", "Page", "Year"];
 const DELIM_KEYS = ["author_author", "author_title", "title_journal", "journal_vol", "vol_page", "page_year"];
 const DELIM_OPTIONS = [",", ";", ":", ".", " "];
-export const VERSION = "6";
+export const VERSION = "7";
 const DRAFT_KEY = "reference-assistant-draft";
 const canUseFS = "showOpenFilePicker" in window;
 
@@ -568,6 +568,7 @@ function init() {
   });
 
   $("btn-export-txt").onclick = () => download(new Blob([buildTxt(state.entries, state.config)], { type: "text/plain" }), `${state.listName}.txt`);
+  $("btn-export-ris").onclick = () => download(new Blob([buildRis(state.entries)], { type: "application/x-research-info-systems" }), `${state.listName}.ris`);
   $("btn-export-docx").onclick = async () => {
     if (!window.docx) return toast("DOCX ライブラリを読み込めていません。通信を確認して再読み込みしてください");
     download(await buildDocx(state.entries, state.config), `${state.listName}.docx`);

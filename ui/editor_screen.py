@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt, QTimer, QEvent
 from core.reference_model import ReferenceModel
 from core.metadata_fetcher import fetch_metadata
 from core.autosave import AutoSaver
-from core.exporter import export_to_txt, export_to_docx
+from core.exporter import export_to_txt, export_to_docx, export_to_ris
 from PyQt6.QtGui import QDrag
 
 class ReferenceTableView(QTableView):
@@ -302,10 +302,14 @@ class EditorScreen(QMainWindow):
         
         self.btn_export_docx = QPushButton("Export as DOCX")
         self.btn_export_docx.clicked.connect(self.export_docx)
+
+        self.btn_export_ris = QPushButton("Export as RIS (Mendeley)")
+        self.btn_export_ris.clicked.connect(self.export_ris)
         
         bottom_layout.addStretch()
         bottom_layout.addWidget(self.btn_export_txt)
         bottom_layout.addWidget(self.btn_export_docx)
+        bottom_layout.addWidget(self.btn_export_ris)
         
         main_layout.addLayout(bottom_layout)
 
@@ -691,3 +695,16 @@ class EditorScreen(QMainWindow):
                 QMessageBox.information(self, "Success", f"Exported to:\n{file_path}")
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to export DOCX:\n{e}")
+
+    def export_ris(self):
+        default_name = f"{self.list_name}.ris"
+        default_dir = os.path.expanduser("~/Documents")
+        default_path = os.path.join(default_dir, default_name)
+        options = QFileDialog.Option.DontUseNativeDialog
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export RIS", default_path, "RIS Files (*.ris)", options=options)
+        if file_path:
+            try:
+                export_to_ris(self.model.get_entries(), file_path)
+                QMessageBox.information(self, "Success", f"Exported to:\n{file_path}")
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to export RIS:\n{e}")

@@ -194,3 +194,48 @@ def export_to_docx(entries, config, file_path):
             run.italic = r["italic"]
             
     doc.save(file_path)
+
+
+def _plain(text):
+    """RIS はタグを持てないので <i> などを外し、改行を空白にする"""
+    import html
+    import re
+    text = re.sub(r"<[^>]+>", "", str(text or ""))
+    return " ".join(html.unescape(text).split())
+
+
+def build_ris(entries):
+    """Mendeley などに読み込める RIS 文字列を返す（行末は RIS 仕様どおり CRLF）"""
+    lines = []
+
+    def tag(name, value):
+        value = _plain(value)
+        if value:
+            lines.append(f"{name}  - {value}")
+
+    for entry in entries:
+        lines.append("TY  - JOUR")
+        for a in entry.get("authors", []):
+            first = _plain(a.get("first", ""))
+            last = _plain(a.get("last", ""))
+            if last and first:
+                tag("AU", f"{last}, {first}")
+            else:
+                tag("AU", last or first)
+        tag("TI", entry.get("title", ""))
+        tag("T2", entry.get("journal", ""))
+        tag("J2", entry.get("short_journal", ""))
+        tag("VL", entry.get("vol", ""))
+        tag("SP", entry.get("page1", ""))
+        tag("EP", entry.get("page2", ""))
+        tag("PY", entry.get("year", ""))
+        tag("DO", entry.get("doi", ""))
+        tag("UR", entry.get("doi_url", "") if entry.get("doi") else "")
+        lines.append("ER  - ")
+        lines.append("")
+    return "\r\n".join(lines)
+
+
+def export_to_ris(entries, file_path):
+    with open(file_path, "w", encoding="utf-8", newline="") as f:
+        f.write(build_ris(entries))
