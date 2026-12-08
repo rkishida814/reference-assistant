@@ -1,11 +1,11 @@
-import { DEFAULT_CONFIG, extractDoi, fetchMetadata, buildRunsForEntry, buildTxt, buildDocx, buildRis } from "./format.js?v=8";
-import * as abbrevDict from "./abbrev.js?v=8";
-import { convertForMendeley } from "./mendeley.js?v=8";
+import { DEFAULT_CONFIG, extractDoi, fetchMetadata, buildRunsForEntry, buildTxt, buildDocx, buildRis } from "./format.js?v=9";
+import * as abbrevDict from "./abbrev.js?v=9";
+import { convertForMendeley } from "./mendeley.js?v=9";
 
 const FONT_FIELDS = ["Author", "Title", "Journal", "Vol", "Page", "Year"];
 const DELIM_KEYS = ["author_author", "author_title", "title_journal", "journal_vol", "vol_page", "page_year"];
 const DELIM_OPTIONS = [",", ";", ":", ".", " "];
-export const VERSION = "8";
+export const VERSION = "9";
 const DRAFT_KEY = "reference-assistant-draft";
 const canUseFS = "showOpenFilePicker" in window;
 
@@ -138,6 +138,86 @@ async function pickFile() {
     input.oncancel = () => reject(new DOMException("", "AbortError"));
     input.click();
   });
+}
+
+// ---------- 原稿を Mendeley Cite 用に変換 ----------
+
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+async function pickDocx() {
+  if (canUseFS) {
+    try {
+      const [handle] = await window.showOpenFilePicker({ types: [{ description: "Word 文書", accept: { [DOCX_MIME]: [".docx"] } }] });
+      return { handle, file: await handle.getFile() };
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      console.warn(e);
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = `.docx,${DOCX_MIME}`;
+    input.onchange = () => (input.files[0] ? resolve({ handle: null, file: input.files[0] }) : reject(new DOMException("", "AbortError")));
+    input.oncancel = () => reject(new DOMException("", "AbortError"));
+    input.click();
+  });
+}
+
+// 原稿を選ぶ → 変換して結果を表示 → 「保存…」で保存先を選ぶ（原稿と同じフォルダから開く）
+async function convertManuscript() {
+  let picked;
+  try {
+    picked = await pickDocx();
+  } catch (e) {
+    if (e.name !== "AbortError") toast(`原稿を開けませんでした: ${e.message}`);
+    return;
+  }
+  const dialog = $("mendeley-dialog"), result = $("mendeley-result"), saveBtn = $("mendeley-save");
+  result.textContent = `${picked.file.name} を変換しています…`;
+  saveBtn.hidden = true;
+  dialog.showModal();
+  let converted;
+  try {
+    converted = await convertForMendeley(picked.file, state.entries);
+  } catch (e) {
+    result.textContent = `変換できませんでした。\n${e.message}`;
+    return;
+  }
+  const outName = picked.file.name.replace(/\.docx$/i, "") + "_mendeley.docx";
+  let msg = `${picked.file.name} の本文で、${converted.count} か所の引用を変換しました。`;
+  if (converted.problems.length) msg += "\n\n変換できなかった引用:\n" + converted.problems.slice(0, 20).join("\n");
+  msg += canUseFS
+    ? `\n\n「保存…」を押して、保存先を選んでください（名前の初期値: ${outName}）。元の原稿は書き換えません。`
+    : `\n\n「ダウンロード」を押すと、${outName} をブラウザのダウンロードフォルダに保存します。このブラウザでは保存先を選べません（Chrome / Edge なら選べます）。`;
+  msg += "\n\n保存したファイルを Word で開き、末尾の文字だけの参考文献リストを消して、Mendeley Cite で参考文献リストを入れてください。";
+  result.textContent = msg;
+  saveBtn.textContent = canUseFS ? "保存…" : "ダウンロード";
+  saveBtn.hidden = false;
+  saveBtn.onclick = async () => {
+    if (!canUseFS) {
+      download(converted.blob, outName);
+      dialog.close();
+      toast(`ダウンロードフォルダに保存しました: ${outName}`);
+      return;
+    }
+    try {
+      const opts = { suggestedName: outName, types: [{ description: "Word 文書", accept: { [DOCX_MIME]: [".docx"] } }] };
+      if (picked.handle) opts.startIn = picked.handle; // 原稿と同じフォルダを開く
+      const handle = await window.showSaveFilePicker(opts);
+      if (picked.handle && (await handle.isSameEntry(picked.handle))) {
+        alert("元の原稿と同じファイルには保存できません。別の名前にしてください。");
+        return;
+      }
+      const w = await handle.createWritable();
+      await w.write(converted.blob);
+      await w.close();
+      dialog.close();
+      toast(`保存しました: ${handle.name}`);
+    } catch (e) {
+      if (e.name !== "AbortError") alert(`保存できませんでした: ${e.message}`);
+    }
+  };
 }
 
 async function openList() {
@@ -570,26 +650,8 @@ function init() {
 
   $("btn-export-txt").onclick = () => download(new Blob([buildTxt(state.entries, state.config)], { type: "text/plain" }), `${state.listName}.txt`);
   $("btn-export-ris").onclick = () => download(new Blob([buildRis(state.entries)], { type: "application/x-research-info-systems" }), `${state.listName}.ris`);
-  $("btn-mendeley-docx").onclick = () => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    input.onchange = async () => {
-      const file = input.files[0];
-      if (!file) return;
-      try {
-        const { blob, count, problems } = await convertForMendeley(file, state.entries);
-        download(blob, file.name.replace(/\.docx$/i, "") + "_mendeley.docx");
-        let msg = `${count} か所の引用を変換し、ダウンロードしました。`;
-        if (problems.length) msg += "\n\n変換できなかった引用:\n" + problems.slice(0, 20).join("\n");
-        msg += "\n\nWord で開き、末尾の文字だけの参考文献リストを消して、Mendeley Cite で参考文献リストを入れてください。";
-        alert(msg);
-      } catch (e) {
-        alert(`変換できませんでした: ${e.message}`);
-      }
-    };
-    input.click();
-  };
+  $("btn-mendeley-docx").onclick = convertManuscript;
+  $("mendeley-cancel").onclick = () => $("mendeley-dialog").close();
   $("btn-export-docx").onclick = async () => {
     if (!window.docx) return toast("DOCX ライブラリを読み込めていません。通信を確認して再読み込みしてください");
     download(await buildDocx(state.entries, state.config), `${state.listName}.docx`);

@@ -179,4 +179,4 @@ dialog p { margin: 0 0 10px; }
 .abbrev-scroll table { width: 100%; }
 .abbrev-scroll #abbrev-empty { padding: 12px; margin: 0; }
 td.abbrev-full { padding: 6px 8px; overflow-wrap: anywhere; }
-.dialog-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }

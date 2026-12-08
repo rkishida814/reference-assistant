@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reference Assistant</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.iife.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </head>
 <body>
   <header class="topbar">
@@ -116,6 +116,14 @@
       <p id="abbrev-empty" class="muted">まだ登録がありません。</p>
     </div>
     <div class="dialog-actions"><button id="abbrev-close" class="primary">閉じる</button></div>
+  </dialog>
+  <dialog id="mendeley-dialog">
+    <h2>原稿を Mendeley Cite 用に変換</h2>
+    <p id="mendeley-result" style="white-space: pre-wrap"></p>
+    <div class="dialog-actions">
+      <button id="mendeley-cancel">閉じる</button>
+      <button id="mendeley-save" class="primary">保存…</button>
+    </div>
   </dialog>
 
   <input type="file" id="file-input" accept=".txt,.json,text/plain,application/json" hidden>

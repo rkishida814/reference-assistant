@@ -3,7 +3,7 @@
 // Mendeley Cite は引用を次の 2 か所に保存している（実物の docx で確認した形式）:
 //   1. 本文: コンテンツコントロール (w:sdt)。w:tag の値が "MENDELEY_CITATION_v3_" + base64(引用 JSON)
 //   2. word/webextensions/webextension*.xml のプロパティ MENDELEY_CITATIONS（引用 JSON + citationTag の配列）
-import { plain } from "./format.js?v=8";
+import { plain } from "./format.js?v=9";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const WE = "http://schemas.microsoft.com/office/webextensions/webextension/2010/11";
