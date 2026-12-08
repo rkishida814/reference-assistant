@@ -3,7 +3,7 @@
 // Mendeley Cite は引用を次の 2 か所に保存している（実物の docx で確認した形式）:
 //   1. 本文: コンテンツコントロール (w:sdt)。w:tag の値が "MENDELEY_CITATION_v3_" + base64(引用 JSON)
 //   2. word/webextensions/webextension*.xml のプロパティ MENDELEY_CITATIONS（引用 JSON + citationTag の配列）
-import { plain } from "./format.js?v=9";
+import { plain } from "./format.js?v=10";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const WE = "http://schemas.microsoft.com/office/webextensions/webextension/2010/11";
@@ -67,13 +67,17 @@ function toBase64Utf8(str) {
   return btoa(bin);
 }
 
-async function makeCitation(numbers, entries, text) {
+function fromBase64Utf8(b64) {
+  return new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+}
+
+function makeCitation(numbers, items, text) {
   const cit = {
     citationID: `MENDELEY_CITATION_${crypto.randomUUID()}`,
     properties: { noteIndex: 0 },
     isEdited: false,
     manualOverride: { isManuallyOverridden: false, citeprocText: text, manualOverrideText: "" },
-    citationItems: await Promise.all(numbers.map((n) => entryToItem(entries[n - 1]))),
+    citationItems: numbers.map((n) => structuredClone(items[n - 1])),
   };
   return { cit, tag: TAG_PREFIX + toBase64Utf8(JSON.stringify(cit)) };
 }
@@ -94,7 +98,7 @@ function plainRun(run) {
   return [...run.children].every((c) => isW(c, "rPr") || isW(c, "t") || isW(c, "lastRenderedPageBreak")) && childrenW(run, "t").length > 0;
 }
 
-async function convertParagraph(doc, p, entries, citations, problems) {
+async function convertParagraph(doc, p, items, citations, problems) {
   let skip = 0; // 段落の先頭から数えて、変換できなかった引用の数（変換済みは run でなくなるので数に入らない）
   for (;;) {
     const runs = childrenW(p, "r");
@@ -111,7 +115,7 @@ async function convertParagraph(doc, p, entries, citations, problems) {
       if (i++ < skip) continue;
       const cEnd = cand.index + cand[0].length;
       const covered = pieces.filter((x) => x.start < cEnd && x.end > cand.index);
-      const bad = parseNumbers(cand[1]).filter((n) => !(n >= 1 && n <= entries.length));
+      const bad = parseNumbers(cand[1]).filter((n) => !(n >= 1 && n <= items.length));
       if (bad.length) problems.push(`リストに無い番号 [${bad.join(", ")}]: ${cand[0]}`);
       else if (!covered.every((x) => plainRun(x.run))) problems.push(`書式の都合で変換できない引用: ${cand[0]}`);
       else { m = cand; break; }
@@ -145,7 +149,7 @@ async function convertParagraph(doc, p, entries, citations, problems) {
     for (const el of between) if (!isW(el, "bookmarkStart") && !isW(el, "bookmarkEnd")) p.removeChild(el);
     const ref = p.children[anchorIndex] || null; // 元の first.run があった位置（この前に入れる）
 
-    const { cit, tag } = await makeCitation(numbers, entries, text);
+    const { cit, tag } = makeCitation(numbers, items, text);
     const sdt = doc.createElementNS(W, "w:sdt");
     const sdtPr = sdt.appendChild(doc.createElementNS(W, "w:sdtPr"));
     if (rPr) sdtPr.appendChild(rPr.cloneNode(true));
@@ -170,8 +174,9 @@ function serialize(xmlDoc, original) {
   return (decl ? decl[0] : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n') + out;
 }
 
-// file: 原稿の File/Blob, entries: Ref_app の文献。戻り値 { blob, count, problems }
-export async function convertForMendeley(file, entries, stopHeading = "References") {
+const normTitle = (t) => plain(t).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+async function readParts(file) {
   if (!window.JSZip) throw new Error("ZIP ライブラリを読み込めていません。通信を確認して再読み込みしてください");
   const zip = await window.JSZip.loadAsync(file);
   const docXml = await zip.file("word/document.xml").async("string");
@@ -181,37 +186,150 @@ export async function convertForMendeley(file, entries, stopHeading = "Reference
     const x = await zip.file(name).async("string");
     if (x.includes("MENDELEY")) { weName = name; weXml = x; break; }
   }
-  if (!weName) {
+  const parser = new DOMParser();
+  return {
+    zip, docXml, weName, weXml,
+    doc: parser.parseFromString(docXml, "application/xml"),
+    we: weXml ? parser.parseFromString(weXml, "application/xml") : null,
+  };
+}
+
+async function writeParts(parts) {
+  parts.zip.file("word/document.xml", serialize(parts.doc, parts.docXml), { createFolders: false });
+  parts.zip.file(parts.weName, serialize(parts.we, parts.weXml), { createFolders: false });
+  return parts.zip.generateAsync({
+    type: "blob",
+    compression: "DEFLATE",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+}
+
+// 本文の Mendeley Cite の引用: [{ tag: w:tag 要素, cit: 引用 JSON }]
+function citationTags(doc) {
+  const out = [];
+  for (const tag of [...doc.getElementsByTagNameNS(W, "tag")]) {
+    const val = tag.getAttributeNS(W, "val") || "";
+    if (val.startsWith(TAG_PREFIX)) out.push({ tag, cit: JSON.parse(fromBase64Utf8(val.slice(TAG_PREFIX.length))) });
+  }
+  return out;
+}
+
+function prop(we, name) {
+  const props = we.getElementsByTagNameNS(WE, "properties")[0];
+  let p = [...props.getElementsByTagNameNS(WE, "property")].find((x) => x.getAttribute("name") === name);
+  if (!p) {
+    p = props.appendChild(we.createElementNS(WE, "we:property"));
+    p.setAttribute("name", name);
+  }
+  return p;
+}
+
+// 引用スタイルの登録名が http:// だと Mendeley Cite が Sync error になる（実際の原稿で確認）。https:// に直したら true
+function fixStyleId(we) {
+  const p = [...we.getElementsByTagNameNS(WE, "property")].find((x) => x.getAttribute("name") === "MENDELEY_CITATIONS_STYLE");
+  if (!p) return false;
+  let style;
+  try { style = JSON.parse(p.getAttribute("value") || ""); } catch { return false; }
+  const sid = style && typeof style === "object" ? style.id || "" : "";
+  if (!sid.startsWith("http://")) return false;
+  style.id = "https://" + sid.slice("http://".length);
+  p.setAttribute("value", JSON.stringify(style));
+  return true;
+}
+
+// Mendeley Cite で文献を挿入した docx（ライブラリ用ファイル）から読んだ、ライブラリの文献。DOI（無ければタイトル）で引く
+async function loadLibrary(file) {
+  const { doc } = await readParts(file);
+  const items = new Map();
+  for (const { cit } of citationTags(doc)) for (const it of cit.citationItems || []) items.set(it.id, it);
+  if (!items.size) throw new Error("ライブラリ用のファイルに Mendeley Cite の引用がありません。Mendeley Cite で文献を挿入して保存したファイルを選んでください。");
+  const byDoi = new Map(), byTitle = new Map();
+  for (const it of items.values()) {
+    if (it.itemData.DOI) byDoi.set(it.itemData.DOI.toLowerCase(), it);
+    byTitle.set(normTitle(it.itemData.title), it);
+  }
+  return {
+    items,
+    find(doi, title) {
+      const it = byDoi.get((doi || "").toLowerCase()) || byTitle.get(normTitle(title));
+      return it ? structuredClone(it) : null;
+    },
+  };
+}
+
+// file: 原稿, entries: Ref_app の文献, libraryFile: ライブラリ用ファイル（任意）
+// 戻り値 { blob, result: { count, linked, unlinked, styleFixed, problems } }
+export async function convertForMendeley(file, entries, libraryFile = null, stopHeading = "References") {
+  const parts = await readParts(file);
+  if (!parts.weName) {
     throw new Error("この Word ファイルでは Mendeley Cite がまだ使われていません。Word で Mendeley Cite を開き、引用スタイルを選んで保存してから変換してください。");
   }
+  const library = libraryFile ? await loadLibrary(libraryFile) : null;
+  const items = [], unlinked = [];
+  for (const [i, entry] of entries.entries()) {
+    const item = library ? library.find(entry.doi, entry.title) : null;
+    if (library && !item) unlinked.push(i + 1);
+    items.push(item || (await entryToItem(entry)));
+  }
 
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(docXml, "application/xml");
-  const body = doc.getElementsByTagNameNS(W, "body")[0];
+  const body = parts.doc.getElementsByTagNameNS(W, "body")[0];
   const citations = [], problems = [];
   for (const p of [...body.getElementsByTagNameNS(W, "p")]) {
     const text = [...p.getElementsByTagNameNS(W, "t")].map((t) => t.textContent).join("").trim();
     if (text === stopHeading || text.startsWith(stopHeading + " ")) break;
     if (p.parentNode && isW(p.parentNode, "sdtContent")) continue; // 既に Mendeley Cite の引用の中
-    await convertParagraph(doc, p, entries, citations, problems);
+    await convertParagraph(parts.doc, p, items, citations, problems);
   }
 
-  // webextension のプロパティを書き換える（古い引用データは捨てる）
-  const we = parser.parseFromString(weXml, "application/xml");
-  const props = we.getElementsByTagNameNS(WE, "properties")[0];
-  let prop = [...props.getElementsByTagNameNS(WE, "property")].find((x) => x.getAttribute("name") === "MENDELEY_CITATIONS");
-  if (!prop) {
-    prop = props.appendChild(we.createElementNS(WE, "we:property"));
-    prop.setAttribute("name", "MENDELEY_CITATIONS");
-  }
-  prop.setAttribute("value", JSON.stringify(citations));
+  prop(parts.we, "MENDELEY_CITATIONS").setAttribute("value", JSON.stringify(citations)); // 古い引用データは捨てる
+  const styleFixed = fixStyleId(parts.we);
+  return {
+    blob: await writeParts(parts),
+    result: { count: citations.length, linked: library ? entries.length - unlinked.length : 0, unlinked, styleFixed, problems },
+  };
+}
 
-  zip.file("word/document.xml", serialize(doc, docXml), { createFolders: false });
-  zip.file(weName, serialize(we, weXml), { createFolders: false });
-  const blob = await zip.generateAsync({
-    type: "blob",
-    compression: "DEFLATE",
-    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  });
-  return { blob, count: citations.length, problems };
+// Mendeley Cite を使っている原稿を直す（スタイルの登録名の http:// → https://、ライブラリ用ファイルがあれば文献をつなぎ直す）
+// 戻り値 { blob, result: { linked, styleFixed, problems } }
+export async function repairMendeley(file, libraryFile = null) {
+  const parts = await readParts(file);
+  if (!parts.weName) throw new Error("この Word ファイルでは Mendeley Cite が使われていません。");
+  let linked = 0;
+  const problems = new Set();
+  if (libraryFile) {
+    const library = await loadLibrary(libraryFile);
+    const newById = new Map();
+    for (const { tag, cit } of citationTags(parts.doc)) {
+      cit.citationItems = (cit.citationItems || []).map((item) => {
+        if (library.items.has(item.id)) return item;
+        const data = item.itemData || {};
+        const match = library.find(data.DOI, data.title);
+        if (match) { linked++; return match; }
+        problems.add(`ライブラリに見つからない文献: ${plain(data.title).slice(0, 80)}`);
+        return item;
+      });
+      const newTag = TAG_PREFIX + toBase64Utf8(JSON.stringify(cit));
+      tag.setAttributeNS(W, "w:val", newTag);
+      newById.set(cit.citationID, { ...cit, citationTag: newTag });
+    }
+    const p = prop(parts.we, "MENDELEY_CITATIONS");
+    let stored = JSON.parse(p.getAttribute("value") || "[]").map((c) => newById.get(c.citationID) || c);
+    const known = new Set(stored.map((c) => c.citationID));
+    stored = stored.concat([...newById.values()].filter((c) => !known.has(c.citationID)));
+    p.setAttribute("value", JSON.stringify(stored));
+  }
+  const styleFixed = fixStyleId(parts.we);
+  return { blob: await writeParts(parts), result: { linked, styleFixed, problems: [...problems].sort() } };
+}
+
+// 結果を利用者向けの文にする（Python 版 describe と同じ文）
+export function describe(r) {
+  const lines = [];
+  if ("count" in r) lines.push(`本文の ${r.count} か所の引用を、Mendeley Cite の引用に変換しました。`);
+  if (r.linked) lines.push(`${r.linked} 件の文献を、Mendeley のライブラリの文献とつなぎました。`);
+  if (r.unlinked && r.unlinked.length) lines.push(`ライブラリ用ファイルに無かった文献（リストの番号）: ${r.unlinked.join(", ")}。これらはライブラリとつながっていません。`);
+  if (r.styleFixed) lines.push("引用スタイルの登録名を http:// から https:// に直しました（Sync error の原因になるため）。");
+  if (r.problems && r.problems.length) lines.push("注意:\n" + r.problems.slice(0, 20).join("\n"));
+  if (!lines.length) lines.push("直すところはありませんでした。");
+  return lines.join("\n");
 }

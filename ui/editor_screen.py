@@ -10,7 +10,7 @@ from core.reference_model import ReferenceModel
 from core.metadata_fetcher import fetch_metadata
 from core.autosave import AutoSaver
 from core.exporter import export_to_txt, export_to_docx, export_to_ris
-from core.mendeley_converter import convert as convert_for_mendeley
+from core.mendeley_converter import convert as convert_for_mendeley, repair as repair_mendeley, describe as describe_mendeley
 from PyQt6.QtGui import QDrag
 
 class ReferenceTableView(QTableView):
@@ -316,6 +316,12 @@ class EditorScreen(QMainWindow):
         self.btn_mendeley_docx.setToolTip("原稿 (.docx) 本文の [n] を、このリストの n 番目の文献を指す Mendeley Cite の引用に置き換えた別ファイルを作ります")
         self.btn_mendeley_docx.clicked.connect(self.convert_manuscript_for_mendeley)
         bottom_layout.addWidget(self.btn_mendeley_docx)
+
+        self.btn_mendeley_repair = QPushButton("Repair Mendeley manuscript…")
+        self.btn_mendeley_repair.setToolTip("Mendeley Cite を使っている原稿の Sync error（スタイルの登録名の http://）を直し、"
+                                            "ライブラリ用ファイルを指定すれば引用をライブラリの文献につなぎ直します")
+        self.btn_mendeley_repair.clicked.connect(self.repair_manuscript_for_mendeley)
+        bottom_layout.addWidget(self.btn_mendeley_repair)
         
         main_layout.addLayout(bottom_layout)
 
@@ -702,28 +708,73 @@ class EditorScreen(QMainWindow):
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to export DOCX:\n{e}")
 
-    def convert_manuscript_for_mendeley(self):
+    def _pick_manuscript_and_output(self, title, suffix):
+        """原稿と保存先を選ぶ。キャンセルなら None"""
         options = QFileDialog.Option.DontUseNativeDialog
-        src, _ = QFileDialog.getOpenFileName(self, "原稿を選ぶ", os.path.expanduser("~/Documents"), "Word Documents (*.docx)", options=options)
+        src, _ = QFileDialog.getOpenFileName(self, title, os.path.expanduser("~/Documents"), "Word Documents (*.docx)", options=options)
         if not src:
-            return
+            return None
+        library = self._pick_library_docx(os.path.dirname(src))
+        if library is False:
+            return None
         base, _ext = os.path.splitext(src)
-        dst, _ = QFileDialog.getSaveFileName(self, "変換した原稿の保存先", f"{base}_mendeley.docx", "Word Documents (*.docx)", options=options)
+        dst, _ = QFileDialog.getSaveFileName(self, "保存先", f"{base}{suffix}.docx", "Word Documents (*.docx)", options=options)
         if not dst:
+            return None
+        if os.path.abspath(dst) in (os.path.abspath(src), os.path.abspath(library or "")):
+            QMessageBox.warning(self, "Error", "元の原稿やライブラリ用ファイルと同じファイルには保存できません。別の名前にしてください。")
+            return None
+        return src, dst, library
+
+    def _pick_library_docx(self, start_dir):
+        """ライブラリ用ファイルを選ぶ（任意）。使わないなら None、キャンセルなら False"""
+        box = QMessageBox(self)
+        box.setWindowTitle("ライブラリ用ファイル")
+        box.setText("Mendeley のライブラリの文献とつなぎますか？")
+        box.setInformativeText(
+            "つなぐには「ライブラリ用ファイル」が必要です。Word の空の文書で、Mendeley Cite から"
+            "この原稿の文献をすべてチェックして 1 回で挿入し、保存したファイルです。\n"
+            "つながないと、Mendeley Cite で同じ論文をあとから挿入したときに、別の文献として扱われるおそれがあります。")
+        use = box.addButton("ファイルを選ぶ…", QMessageBox.ButtonRole.AcceptRole)
+        skip = box.addButton("つながない", QMessageBox.ButtonRole.RejectRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() is skip:
+            return None
+        if box.clickedButton() is not use:
+            return False
+        options = QFileDialog.Option.DontUseNativeDialog
+        path, _ = QFileDialog.getOpenFileName(self, "ライブラリ用ファイルを選ぶ", start_dir, "Word Documents (*.docx)", options=options)
+        return path or False
+
+    def _show_mendeley_result(self, title, result, dst):
+        msg = describe_mendeley(result) + f"\n\n保存先:\n{dst}"
+        QMessageBox.information(self, title, msg)
+
+    def convert_manuscript_for_mendeley(self):
+        picked = self._pick_manuscript_and_output("原稿を選ぶ", "_mendeley")
+        if not picked:
             return
-        if os.path.abspath(dst) == os.path.abspath(src):
-            QMessageBox.warning(self, "Error", "元の原稿と同じファイルには保存できません。別の名前にしてください。")
-            return
+        src, dst, library = picked
         try:
-            count, problems = convert_for_mendeley(src, dst, self.model.get_entries())
+            result = convert_for_mendeley(src, dst, self.model.get_entries(), library)
         except Exception as e:
             QMessageBox.critical(self, "Error", f"変換できませんでした:\n{e}")
             return
-        msg = f"{count} か所の引用を変換しました。\n保存先:\n{dst}"
-        if problems:
-            msg += "\n\n変換できなかった引用:\n" + "\n".join(problems[:20])
-        msg += "\n\nWord で開き、末尾の文字だけの参考文献リストを消して、Mendeley Cite で参考文献リストを入れてください。"
-        QMessageBox.information(self, "Mendeley Cite 用に変換", msg)
+        self._show_mendeley_result("Mendeley Cite 用に変換", result, dst +
+                                   "\n\nWord で開き、末尾の文字だけの参考文献リストを消して、Mendeley Cite で参考文献リストを入れてください。")
+
+    def repair_manuscript_for_mendeley(self):
+        picked = self._pick_manuscript_and_output("修復する原稿を選ぶ", "_repaired")
+        if not picked:
+            return
+        src, dst, library = picked
+        try:
+            result = repair_mendeley(src, dst, library)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"修復できませんでした:\n{e}")
+            return
+        self._show_mendeley_result("Mendeley 原稿の修復", result, dst)
 
     def export_ris(self):
         default_name = f"{self.list_name}.ris"

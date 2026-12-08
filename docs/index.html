@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reference Assistant</title>
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
   <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.iife.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
-  <script type="module" src="app.js?v=9"></script>
+  <script type="module" src="app.js?v=10"></script>
 </head>
 <body>
   <header class="topbar">
@@ -99,6 +99,7 @@
           <button id="btn-export-docx" class="primary">DOCX で出力</button>
           <button id="btn-export-ris" title="Mendeley Reference Manager の File → Import で読み込めます">RIS で出力（Mendeley 用）</button>
           <button id="btn-mendeley-docx" title="原稿 (.docx) 本文の [n] を、このリストの n 番目の文献を指す Mendeley Cite の引用に置き換えた別ファイルを作ります">原稿を Mendeley Cite 用に変換…</button>
+          <button id="btn-mendeley-repair" title="Mendeley Cite を使っている原稿の Sync error（スタイルの登録名の http://）を直し、ライブラリ用ファイルを選べば引用をライブラリの文献につなぎ直します">Mendeley 原稿を修復…</button>
         </div>
       </div>
       <ol id="preview-list"></ol>
@@ -118,10 +119,18 @@
     <div class="dialog-actions"><button id="abbrev-close" class="primary">閉じる</button></div>
   </dialog>
   <dialog id="mendeley-dialog">
-    <h2>原稿を Mendeley Cite 用に変換</h2>
+    <h2 id="mendeley-title"></h2>
+    <p id="mendeley-file"></p>
+    <p>
+      ライブラリ用ファイル（任意）: <strong id="mendeley-library-name">指定なし</strong>
+      <button id="mendeley-library-pick">選ぶ…</button>
+      <button id="mendeley-library-clear">外す</button>
+    </p>
+    <p class="hint">Mendeley のライブラリの文献とつなぐときに使います。Word の空の文書で、Mendeley Cite からこの原稿の文献をすべてチェックして 1 回で挿入し、保存したファイルです。つながないと、同じ論文をあとから Mendeley Cite で挿入したときに、別の文献として扱われるおそれがあります。</p>
     <p id="mendeley-result" style="white-space: pre-wrap"></p>
     <div class="dialog-actions">
       <button id="mendeley-cancel">閉じる</button>
+      <button id="mendeley-run" class="primary"></button>
       <button id="mendeley-save" class="primary">保存…</button>
     </div>
   </dialog>
